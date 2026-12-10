@@ -108,6 +108,9 @@ contract TopOfBlockAuctionHook is ForgeHook, PoolConfigurable, IUnlockCallback {
     /// @dev There is nothing to withdraw.
     error NothingToWithdraw();
 
+    /// @dev The pool does not exist, so nobody could ever swap in its blocks or receive a donation of the bid.
+    error PoolNotInitialized();
+
     /// @dev Proceeds are native currency and are donated to the pool, so currency0 must be the native currency.
     error NativeCurrencyRequired();
 
@@ -148,9 +151,12 @@ contract TopOfBlockAuctionHook is ForgeHook, PoolConfigurable, IUnlockCallback {
     /**
      * @notice Bid for the exclusive first swap in `blockNumber`.
      * @dev The bid must beat the standing one, which is refunded in full to its bidder. Losing costs nothing but gas.
+     * The pool must exist: a winning bid leaves the hook only through a swap in its block or a donation to its
+     * providers, and both need a live pool, so a bid on any other key would be held forever.
      */
     function bid(PoolKey calldata key, uint256 blockNumber) external payable {
         PoolId id = key.toId();
+        if (!isPoolInitialized(id)) revert PoolNotInitialized();
         Config memory cfg = configOf[id];
 
         uint256 earliest = block.number + cfg.leadBlocks;

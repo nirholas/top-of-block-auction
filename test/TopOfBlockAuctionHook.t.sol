@@ -83,6 +83,32 @@ contract TopOfBlockAuctionHookTest is ForgeTest {
         assertEq(alice.balance - before, 1 ether, "and can take it back in full");
     }
 
+    /// @dev A pool that was never configured has a lead of zero and a minimum of zero, so before the existence check
+    /// any amount could be bid on the block being built. Nobody can ever swap there, the bid cannot be outbid into a
+    /// refund once the block passes, and {settleUnused} would park it as proceeds that {distribute} can never donate.
+    function test_aBidOnAPoolThatWasNeverConfiguredIsRefused() public {
+        PoolKey memory ghost = poolKey;
+        ghost.tickSpacing = 30;
+
+        vm.prank(alice);
+        vm.expectRevert(TopOfBlockAuctionHook.PoolNotInitialized.selector);
+        hook.bid{value: 1 ether}(ghost, block.number);
+        assertEq(address(hook).balance, 0, "no native currency was taken");
+    }
+
+    /// @dev A configured key whose pool was never initialized is the same trap with a lead in force: the bid can only
+    /// leave the hook through a swap or a donation, and both need the pool to exist.
+    function test_aBidOnAConfiguredPoolThatWasNeverInitializedIsRefused() public {
+        PoolKey memory pending = poolKey;
+        pending.tickSpacing = 30;
+        hook.configure(pending, TopOfBlockAuctionHook.Config({leadBlocks: LEAD, minBid: MIN_BID}));
+
+        vm.prank(alice);
+        vm.expectRevert(TopOfBlockAuctionHook.PoolNotInitialized.selector);
+        hook.bid{value: 1 ether}(pending, block.number + LEAD);
+        assertEq(address(hook).balance, 0, "no native currency was taken");
+    }
+
     function test_aLowerBidIsRefused() public {
         uint256 target = block.number + LEAD;
         vm.prank(bob);

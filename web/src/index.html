@@ -135,6 +135,7 @@ const key  = poolKeyFor({
           <tr><td><code>NothingToWithdraw()</code></td><td>There is nothing to withdraw.</td></tr>
           <tr><td><code>PoolAlreadyInitialized()</code></td><td>The pool already exists, so its configuration is final.</td></tr>
           <tr><td><code>PoolNotConfigured()</code></td><td>The pool was initialized without a configuration for this hook.</td></tr>
+          <tr><td><code>PoolNotInitialized()</code></td><td><code>bid</code> was called for a pool that does not exist, where nobody could swap or receive the bid.</td></tr>
           <tr><td><code>BlockNotOver()</code></td><td><code>settleUnused</code> was called for a block that has not passed yet.</td></tr>
           <tr><td><code>NativeCurrencyRequired()</code></td><td>The pool's <code>currency0</code> is not the native currency.</td></tr>
           <tr><td><code>NoUnusedBid()</code></td><td>Nobody holds an unused winning bid for that block.</td></tr>

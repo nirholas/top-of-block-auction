@@ -113,6 +113,10 @@
       "notice": "The pool was initialized without a configuration for this hook."
     },
     {
+      "signature": "PoolNotInitialized()",
+      "notice": "The pool does not exist, so nobody could ever swap in its blocks or receive a donation of the bid."
+    },
+    {
       "signature": "SlotBelongsTo(address)",
       "notice": "Somebody else holds the first slot in this block."
     }
@@ -1634,6 +1638,11 @@
     {
       "type": "error",
       "name": "PoolNotConfigured",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "PoolNotInitialized",
       "inputs": []
     },
     {

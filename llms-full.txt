@@ -102,6 +102,7 @@ hook.distribute(key);
 | `NothingToWithdraw()` | There is nothing to withdraw or distribute. |
 | `PoolAlreadyInitialized()` | The pool already exists, so its configuration is final. |
 | `PoolNotConfigured()` | The pool was initialized without a configuration for this hook. |
+| `PoolNotInitialized()` | `bid` was called for a pool that does not exist, where nobody could swap or receive the bid. |
 | `SlotBelongsTo(address)` | Somebody else holds the first slot in this block. The `PoolManager` wraps this when it rejects the swap. |
 
 ## The callbacks it claims

@@ -249,6 +249,7 @@ contract TopOfBlockAuctionBehaviourTest is ForgeTest {
     function test_theLeadTimeIsAMinimumNotAnExactDistance() public {
         PoolKey memory other = PoolKey(Currency.wrap(address(0)), currency1, 3000, 30, IHooks(address(hook)));
         hook.configure(other, TopOfBlockAuctionHook.Config({leadBlocks: 3, minBid: MIN_BID}));
+        manager.initialize(other, SQRT_PRICE_1_1);
 
         vm.expectRevert(abi.encodeWithSelector(TopOfBlockAuctionHook.BlockTooSoon.selector, block.number + 3));
         hook.bid{value: 1 ether}(other, block.number + 2);
