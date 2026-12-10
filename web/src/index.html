@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TopOfBlockAuction: Sells the right to trade first in a block, and gives the proceeds to the liquidity providers who are being traded against</title>
-<meta name="description" content="Sells the right to trade first in a block, and gives the proceeds to the liquidity providers who are being traded against.">
+<title>TopOfBlockAuction: a Uniswap v4 hook that auctions the first swap in each block</title>
+<meta name="description" content="A Uniswap v4 hook that auctions the first swap in each block of a pool: the highest native-currency bid wins the slot and is donated to the pool's liquidity providers. No owner. Unaudited.">
 <link rel="canonical" href="https://top-of-block-auction.pages.dev/">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="theme-color" content="#07080b">
@@ -12,20 +12,20 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="TopOfBlockAuction">
 <meta property="og:title" content="TopOfBlockAuction">
-<meta property="og:description" content="Sells the right to trade first in a block, and gives the proceeds to the liquidity providers who are being traded against.">
+<meta property="og:description" content="A Uniswap v4 hook that auctions the first swap in each block of a pool: the highest native-currency bid wins the slot and is donated to the pool's liquidity providers. No owner. Unaudited.">
 <meta property="og:url" content="https://top-of-block-auction.pages.dev/">
 <meta property="og:image" content="https://top-of-block-auction.pages.dev/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="TopOfBlockAuction">
-<meta name="twitter:description" content="Sells the right to trade first in a block, and gives the proceeds to the liquidity providers who are being traded against.">
+<meta name="twitter:description" content="A Uniswap v4 hook that auctions the first swap in each block of a pool: the highest native-currency bid wins the slot and is donated to the pool's liquidity providers. No owner. Unaudited.">
 <meta name="twitter:image" content="https://top-of-block-auction.pages.dev/og.png">
 
 <link rel="stylesheet" href="/assets/site.css">
 <link rel="alternate" type="text/plain" title="For language models" href="/llms.txt">
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"TopOfBlockAuction","description":"Sells the right to trade first in a block, and gives the proceeds to the liquidity providers who are being traded against.","url":"https://top-of-block-auction.pages.dev","codeRepository":"https://github.com/nirholas/top-of-block-auction","programmingLanguage":"Solidity","runtimePlatform":"Ethereum Virtual Machine","license":"https://www.apache.org/licenses/LICENSE-2.0","keywords":"mev, auction, order-flow, lp-economics, no-admin","isPartOf":{"@type":"WebSite","name":"HookForge","url":"https://hookforge.pages.dev"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"TopOfBlockAuction","description":"A Uniswap v4 hook that auctions the first swap in each block of a pool: the highest native-currency bid wins the slot and is donated to the pool's liquidity providers. No owner. Unaudited.","url":"https://top-of-block-auction.pages.dev","codeRepository":"https://github.com/nirholas/top-of-block-auction","programmingLanguage":"Solidity","runtimePlatform":"Ethereum Virtual Machine","license":"https://www.apache.org/licenses/LICENSE-2.0","keywords":"mev, auction, order-flow, lp-economics, no-admin","isPartOf":{"@type":"WebSite","name":"HookForge","url":"https://hookforge.pages.dev"}}</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -63,7 +63,7 @@
     <dl class="stats">
       <div class="stat"><dt>Family</dt><dd>Order flow and MEV</dd></div>
       <div class="stat"><dt>Callbacks</dt><dd>2 of 14</dd></div>
-      <div class="stat"><dt>Fee</dt><dd>static</dd></div>
+      <div class="stat"><dt>LP fee</dt><dd>static</dd></div>
       <div class="stat"><dt>Admin keys</dt><dd>none</dd></div>
       <div class="stat"><dt>Licence</dt><dd>Apache-2.0</dd></div>
     </dl>
@@ -72,42 +72,51 @@
 
   <section class="shell">
     <h2 id="how">How it works</h2>
-      <p>The first swap in a block against a pool whose price has moved overnight is worth money, and today that money goes to whoever wins the gas auction or pays the builder. The liquidity providers, whose stale quote is the entire source of the value, receive the ordinary swap fee and nothing else. This is the largest single transfer away from passive liquidity in the system, and it happens in a market the pool cannot see and does not participate in.</p>
-      <p>The idea of auctioning that right and paying the pool instead is not new: it is the am-AMM proposal, and MEV-Share and MEV-Boost redistribute adjacent value off-chain. What has been missing is a version the pool runs itself, per block, with no auctioneer, no off-chain infrastructure and nobody to trust with the proceeds. This is that.</p>
-      <p>A searcher bids native currency for a named future block. The highest bid at the time the block arrives wins the exclusive right to the first swap in it, and the bid is paid to the pool's liquidity providers. Everybody else can still trade in that block, just not first.</p>
-      <p>Once the winner has taken their slot, or if nobody bid, the pool is ordinary. Bidding on a future block rather than the current one is what makes this work without an auctioneer. A bid for the block being built cannot be evaluated inside that block without knowing bids that have not arrived, so the auction would have to be settled by somebody.</p>
-      <p>Bidding one block ahead means the winner is already known when the block opens, and the contract simply checks who it is. A losing bid is never taken. Bids are held and the loser withdraws in full, so bidding costs nothing but gas, and a searcher who is outbid is not out of pocket.</p>
+      <p>The first swap in a block against a pool whose price has moved overnight is worth money, and today that money goes to whoever wins the gas auction or pays the builder. The liquidity providers, whose stale quote is the source of the value, receive the ordinary swap fee and nothing else.</p>
+      <p>This hook runs the auction inside the pool, per block, with no auctioneer. A searcher bids native currency for a named future block, at least <code>leadBlocks</code> ahead, so the winner is already known when the block opens and <code>beforeSwap</code> only has to check who is swapping. Everybody else can still trade in that block, just not first.</p>
+      <p>When a block arrives with a standing winner, only the winner's swap gets through. The slot is marked used and the bid is added to the pool's proceeds. A block with no bid behaves exactly like a pool with no hook. <code>distribute</code> pays the proceeds out separately by donating them to the pool, so a swap never pays for somebody else's distribution.</p>
+      <p>An outbid bid is credited to its bidder and withdrawn with <code>withdrawRefund()</code>, so losing costs gas only. A winner who never swaps forfeits the bid: after the block, anyone can call <code>settleUnused</code> and it joins the proceeds.</p>
 
     <div class="callout callout--prior"><h3>Prior art</h3><p>The mechanism is the am-AMM auction (Adams, Moallemi, Reynolds, Robinson), which auctions pool management rights over a longer horizon, and the broader family of order-flow auctions run off-chain by builders and relays. Running the auction per block, inside the pool, with the winner known before the block opens so no auctioneer is needed, is the contribution here.</p></div>
-    <div class="callout callout--warn"><h3>Where it does not help</h3><p>The pool cannot see whether the winner actually used their slot well, only that they took it, so a searcher who wins and does nothing simply wastes their bid and blocks nobody. More importantly, a builder can still reorder the block: this sells the first slot in the pool's own accounting, not the first position in the block, so a searcher who controls ordering can place their own transaction before the winner's and the winner gets a slot that is no longer first. It raises the cost of that rather than preventing it.</p></div>
+    <div class="callout callout--warn"><h3>Where it does not help</h3><p>It does not make the winner first in the block: a builder who controls ordering can place a transaction ahead of the winner's, which raises the cost rather than preventing it. A winner who never swaps stalls every other swap against the pool in that block, and costs themselves at least <code>minBid</code>. The winner has to be the contract that calls the <code>PoolManager</code>, usually a router, not the account behind it. <code>distribute</code> pays whoever has liquidity in range when it runs, and reverts while there is none.</p></div>
 
     <h2 id="using">Using it</h2>
     <p>
-      Uniswap v4 removed <code>hookData</code> from <code>initialize</code>, so per-pool parameters arrive out of band.
-      Fix them for a pool key whose pool does not exist yet, then initialize. Nobody can change them afterwards,
-      including you.
+      Uniswap v4 removed <code>hookData</code> from <code>initialize</code>, so per-pool terms arrive out of band: call
+      <code>configure</code> for a pool key whose pool does not exist yet, then initialize it. The terms are fixed from
+      then on, but until the pool exists anyone can call <code>configure</code> for its key and the last call wins, so
+      do both in one transaction. The pool's <code>currency0</code> must be the native currency.
     </p>
-    <pre><code>hook.configure(
+    <pre><code>// currency0 must be the native currency: Currency.wrap(address(0))
+PoolKey memory key = PoolKey(Currency.wrap(address(0)), tokenB, 3000, 60, IHooks(address(hook)));
+
+hook.configure(
     key,
     TopOfBlockAuctionHook.Config({
-        leadBlocks: /* uint32 */ 0,
-        minBid: /* uint128 */ 0
+        leadBlocks: 1,         // bids must target at least 1 block ahead
+        minBid: 0.01 ether     // wei of native currency
     })
 );
+poolManager.initialize(key, startingSqrtPriceX96);
 
-poolManager.initialize(key, startingSqrtPriceX96);</code></pre>
-    
+// A searcher contract (the one that will call the PoolManager) bids for a future block:
+hook.bid{value: 0.5 ether}(key, block.number + 1);
+
+// Anyone can pay out what has accrued, once the pool has liquidity:
+hook.distribute(key);</code></pre>
 
     <h3>Parameters</h3>
     <table>
-        <thead><tr><th>Parameter</th><th>Type</th><th>Units</th></tr></thead>
-        <tbody><tr><td><code>leadBlocks</code></td><td><code>uint32</code></td><td></td></tr>
-          <tr><td><code>minBid</code></td><td><code>uint128</code></td><td></td></tr></tbody>
-      </table>
+      <thead><tr><th>Parameter</th><th>Type</th><th>Units and limits</th></tr></thead>
+      <tbody>
+        <tr><td><code>leadBlocks</code></td><td><code>uint32</code></td><td>Blocks. At least 1, else <code>InvalidLead()</code>. A bid for block <code>n</code> is accepted only if <code>n &gt;= block.number + leadBlocks</code>.</td></tr>
+        <tr><td><code>minBid</code></td><td><code>uint128</code></td><td>Wei of native currency. A bid must be at least this and strictly higher than the standing bid, so 0 means any nonzero bid.</td></tr>
+      </tbody>
+    </table>
 
+    
     <h3>From TypeScript</h3>
-    <pre><code>npm i @hookforge/sdk
-
+    <pre><code>// @hookforge/sdk is not on npm yet: build it from a clone of the HookForge repository
 import {getHook, hookAddress, poolKeyFor} from "@hookforge/sdk";
 
 const hook = getHook("top-of-block-auction");
@@ -126,6 +135,9 @@ const key  = poolKeyFor({
           <tr><td><code>NothingToWithdraw()</code></td><td>There is nothing to withdraw.</td></tr>
           <tr><td><code>PoolAlreadyInitialized()</code></td><td>The pool already exists, so its configuration is final.</td></tr>
           <tr><td><code>PoolNotConfigured()</code></td><td>The pool was initialized without a configuration for this hook.</td></tr>
+          <tr><td><code>BlockNotOver()</code></td><td><code>settleUnused</code> was called for a block that has not passed yet.</td></tr>
+          <tr><td><code>NativeCurrencyRequired()</code></td><td>The pool's <code>currency0</code> is not the native currency.</td></tr>
+          <tr><td><code>NoUnusedBid()</code></td><td>Nobody holds an unused winning bid for that block.</td></tr>
           <tr><td><code>SlotBelongsTo(address)</code></td><td>Somebody else holds the first slot in this block.</td></tr></tbody>
       </table>
 
@@ -161,8 +173,8 @@ forge script script/Deploy.s.sol --rpc-url $RPC_URL --broadcast --verify</code><
     <div class="callout callout--warn">
       <h3>Status</h3>
       <p>
-        <strong>Unaudited.</strong> Built to an audited shape, on OpenZeppelin's audited hook bases, and tested against
-        a real <code>PoolManager</code>. No third party has reviewed it. Read "where it does not help" above before
+        <strong>Unaudited.</strong> Built on OpenZeppelin's <code>BaseHook</code> and tested against
+        a real <code>PoolManager</code> (24 Foundry tests). No third party has reviewed it. Read "where it does not help" above before
         putting money behind it. Not affiliated with Uniswap Labs.
       </p>
     </div>
@@ -171,33 +183,14 @@ forge script script/Deploy.s.sol --rpc-url $RPC_URL --broadcast --verify</code><
   <section class="shell">
     <h2 id="try">Try it</h2>
     <p>
-      This is the hook running, not a picture of it. Connect a wallet on a chain it is deployed to, or bring the whole
-      stack up locally in one command and use it with no funds and no wallet risk at all.
+      The panel below reads and swaps against a deployed copy of the hook through your wallet. This repository records
+      no deployments (<code>hook.json</code> lists none), so there is nothing for it to connect to yet.
     </p>
     <div class="demo" data-demo="top-of-block-auction">
       <div class="panel panel--empty">
         <p>Loading the demo… if this does not change, JavaScript is blocked and the demo cannot run.</p>
       </div>
     </div>
-    <details class="raw">
-      <summary>Run the whole thing locally</summary>
-      <pre><code>git clone --recurse-submodules https://github.com/nirholas/top-of-block-auction
-cd top-of-block-auction
-
-anvil &amp;
-forge script script/DeployLocal.s.sol --rpc-url http://127.0.0.1:8545 --broadcast \
-  --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
-
-node web/build.mjs &amp;&amp; npx serve web/dist</code></pre>
-      <p class="muted">
-        The deploy script writes <code>web/local.json</code> itself and the build merges it, so the page points at the
-        chain you just created without you editing anything. Point a wallet at
-        <code>http://127.0.0.1:8545</code> and every button on this page works.
-      </p>
-      <p class="muted">
-        Anvil's first account is pre-funded and its key is public by design. Never use it anywhere real.
-      </p>
-    </details>
   </section>
   <script type="application/json" id="deployments">{"chains":{},"errors":[{"type":"error","name":"BidTooLow","inputs":[{"name":"standing","type":"uint256","internalType":"uint256"}]},{"type":"error","name":"BlockTooSoon","inputs":[{"name":"earliest","type":"uint256","internalType":"uint256"}]},{"type":"error","name":"HookNotImplemented","inputs":[]},{"type":"error","name":"InvalidLead","inputs":[]},{"type":"error","name":"InvalidPool","inputs":[]},{"type":"error","name":"NotPoolManager","inputs":[]},{"type":"error","name":"NothingToWithdraw","inputs":[]},{"type":"error","name":"PoolAlreadyInitialized","inputs":[]},{"type":"error","name":"PoolNotConfigured","inputs":[]},{"type":"error","name":"SlotBelongsTo","inputs":[{"name":"winner","type":"address","internalType":"address"}]}],"demo":{"panel":"guard","title":"The first swap in a block is for sale","lede":"A searcher bids for the exclusive first slot in a future block and the pool keeps the money. Bid nothing and you simply cannot go first.","calls":[{"name":"earliestBiddableBlock","outputs":["uint256"],"reads":[{"label":"Earliest block you may bid on","format":"raw"}]},{"name":"proceeds","outputs":["uint256"],"reads":[{"label":"Proceeds accrued to the pool","format":"raw"}]}],"tryLabel":"Try to swap first","tryOtherLabel":"Try the other direction"}}</script>
   <script type="module" src="/assets/demo.js"></script>
