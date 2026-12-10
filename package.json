@@ -2,7 +2,7 @@
   "name": "top-of-block-auction",
   "version": "1.0.0",
   "private": true,
-  "description": "Sells the right to trade first in a block, and gives the proceeds to the liquidity providers who are being traded against.",
+  "description": "TopOfBlockAuction is a Uniswap v4 hook that auctions the first swap in each block of a pool: the highest bid in native currency wins the slot and is donated to the pool's liquidity providers. No owner. Unaudited.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -12,15 +12,16 @@
   "keywords": [
     "uniswap",
     "uniswap-v4",
+    "uniswap-v4-hooks",
     "uniswap-hooks",
-    "defi",
+    "auction",
+    "mev",
+    "order-flow-auction",
+    "lp-economics",
     "amm",
     "solidity",
-    "mev",
-    "auction",
-    "order-flow",
-    "lp-economics",
-    "no-admin"
+    "foundry",
+    "defi"
   ],
   "scripts": {
     "build": "node web/build.mjs",
