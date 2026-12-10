@@ -4,7 +4,9 @@ pragma solidity ^0.8.26;
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {Currency, CurrencyLibrary} from "@uniswap/v4-core/src/types/Currency.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
+import {IUnlockCallback} from "@uniswap/v4-core/src/interfaces/callback/IUnlockCallback.sol";
 import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "@uniswap/v4-core/src/types/BeforeSwapDelta.sol";
 import {SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
 
@@ -36,7 +38,12 @@ import {PoolConfigurable} from "../base/PoolConfigurable.sol";
  * opens, and the contract simply checks who it is.
  *
  * A losing bid is never taken. Bids are held and the loser withdraws in full, so bidding costs nothing but gas, and
- * a searcher who is outbid is not out of pocket.
+ * a searcher who is outbid is not out of pocket. A winning bid is always paid to the providers: when the winner takes
+ * the slot it accrues in that swap, and when the block passes without them, anyone can forfeit it to the providers
+ * with {settleUnused}.
+ *
+ * The proceeds are native currency and they are paid to the providers by donating them to the pool, so the hook only
+ * serves pools whose currency0 is the native currency. A pool of two ERC-20s is rejected when it is initialized.
  *
  * @custom:slug top-of-block-auction
  * @custom:family Order flow and MEV
@@ -44,14 +51,19 @@ import {PoolConfigurable} from "../base/PoolConfigurable.sol";
  * management rights over a longer horizon, and the broader family of order-flow auctions run off-chain by builders
  * and relays. Running the auction per block, inside the pool, with the winner known before the block opens so no
  * auctioneer is needed, is the contribution here.
- * @custom:limitation The pool cannot see whether the winner actually used their slot well, only that they took it,
- * so a searcher who wins and does nothing simply wastes their bid and blocks nobody. More importantly, a builder can
- * still reorder the block: this sells the first slot in the pool's own accounting, not the first position in the
- * block, so a searcher who controls ordering can place their own transaction before the winner's and the winner gets
- * a slot that is no longer first. It raises the cost of that rather than preventing it.
+ * @custom:limitation The pool cannot see whether the winner actually used their slot well, only that they took it. A
+ * winner who never swaps in their block blocks every other swap against the pool in that block, and forfeits their
+ * bid to the providers afterwards, so stalling a pool for a block costs the stalling party at least the minimum bid.
+ * The sender the hook checks is the contract that calls the PoolManager (usually a router), so the winning bid has to
+ * be placed by that contract. A builder can still reorder the block: this sells the first slot in the pool's own
+ * accounting, not the first position in the block, so a searcher who controls ordering can place their own
+ * transaction before the winner's and the winner gets a slot that is no longer first. It raises the cost of that
+ * rather than preventing it.
  * @custom:chains base,arbitrum,unichain,robinhood,ethereum,optimism,polygon,bnb
  */
-contract TopOfBlockAuctionHook is ForgeHook, PoolConfigurable {
+contract TopOfBlockAuctionHook is ForgeHook, PoolConfigurable, IUnlockCallback {
+    using CurrencyLibrary for Currency;
+
     /// @notice The winning bid for one block.
     struct Winner {
         address bidder;
@@ -75,7 +87,7 @@ contract TopOfBlockAuctionHook is ForgeHook, PoolConfigurable {
     /// @notice Whether the exclusive first slot has been used, per pool and block.
     mapping(PoolId => mapping(uint256 => bool)) public slotTaken;
 
-    /// @notice Native currency each bidder can withdraw, from bids that lost or were never claimed.
+    /// @notice Native currency each bidder can withdraw, from bids that were outbid.
     mapping(address => uint256) public refunds;
 
     /// @notice Proceeds accrued for each pool, awaiting distribution to its providers.
@@ -96,6 +108,15 @@ contract TopOfBlockAuctionHook is ForgeHook, PoolConfigurable {
     /// @dev There is nothing to withdraw.
     error NothingToWithdraw();
 
+    /// @dev Proceeds are native currency and are donated to the pool, so currency0 must be the native currency.
+    error NativeCurrencyRequired();
+
+    /// @dev The block has not passed yet, so its winner may still take the slot.
+    error BlockNotOver();
+
+    /// @dev Nobody holds an unused winning bid for that block.
+    error NoUnusedBid();
+
     /// @notice Emitted when a bid becomes the standing winner for a block.
     event BidPlaced(PoolId indexed id, uint256 indexed blockNumber, address indexed bidder, uint256 amount);
 
@@ -104,6 +125,9 @@ contract TopOfBlockAuctionHook is ForgeHook, PoolConfigurable {
 
     /// @notice Emitted when accrued proceeds are handed to the pool's providers.
     event ProceedsDonated(PoolId indexed id, uint256 amount);
+
+    /// @notice Emitted when a winning bid whose block passed unused is forfeited to the providers.
+    event UnusedBidForfeited(PoolId indexed id, uint256 indexed blockNumber, address indexed bidder, uint256 amount);
 
     constructor(IPoolManager _poolManager) ForgeHook(_poolManager) {}
 
@@ -155,24 +179,50 @@ contract TopOfBlockAuctionHook is ForgeHook, PoolConfigurable {
     }
 
     /**
-     * @notice Hand a pool's accrued auction proceeds to whoever holds its liquidity.
-     * @dev Callable by anyone, because the proceeds are not the caller's and the destination is fixed. Kept separate
-     * from the swap path so that a swap never pays for somebody else's distribution.
+     * @notice Forfeit a winning bid whose block passed without the winner swapping, to the pool's providers.
+     * @dev Callable by anyone once `blockNumber` is behind the current block. The bid joins the pool's proceeds, so it
+     * is paid out by {distribute} like a bid that was used.
      */
-    function distribute(PoolKey calldata key, address to) external {
+    function settleUnused(PoolKey calldata key, uint256 blockNumber) external {
+        if (blockNumber >= block.number) revert BlockNotOver();
+
+        PoolId id = key.toId();
+        Winner memory winner = winnerOf[id][blockNumber];
+        if (winner.bidder == address(0) || slotTaken[id][blockNumber]) revert NoUnusedBid();
+
+        delete winnerOf[id][blockNumber];
+        proceeds[id] += winner.amount;
+        emit UnusedBidForfeited(id, blockNumber, winner.bidder, winner.amount);
+    }
+
+    /**
+     * @notice Donate a pool's accrued auction proceeds to the liquidity providers in range.
+     * @dev Callable by anyone, because the destination is fixed: the pool itself. The donation reverts, and the
+     * proceeds stay accrued, while the pool has no liquidity to receive it. Kept separate from the swap path so that a
+     * swap never pays for somebody else's distribution.
+     */
+    function distribute(PoolKey calldata key) external {
         PoolId id = key.toId();
         uint256 amount = proceeds[id];
         if (amount == 0) revert NothingToWithdraw();
         proceeds[id] = 0;
 
-        (bool sent,) = to.call{value: amount}("");
-        require(sent, "distribution failed");
+        poolManager.unlock(abi.encode(key, amount));
         emit ProceedsDonated(id, amount);
     }
 
-    /// @dev Requires a configuration before the pool may exist.
+    /// @dev Runs inside {distribute}: donates the native currency to currency0 of the pool and pays for it.
+    function unlockCallback(bytes calldata data) external onlyPoolManager returns (bytes memory) {
+        (PoolKey memory key, uint256 amount) = abi.decode(data, (PoolKey, uint256));
+        poolManager.donate(key, amount, 0, "");
+        poolManager.settle{value: amount}();
+        return "";
+    }
+
+    /// @dev Requires a configuration before the pool may exist, and a native currency0 to donate proceeds into.
     function _afterInitialize(address, PoolKey calldata key, uint160, int24) internal view override returns (bytes4) {
         if (configOf[PoolId.wrap(keccak256(abi.encode(key)))].leadBlocks == 0) revert PoolNotConfigured();
+        if (!key.currency0.isAddressZero()) revert NativeCurrencyRequired();
         return this.afterInitialize.selector;
     }
 

@@ -5,6 +5,7 @@ import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {ModifyLiquidityParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
 
 import {TopOfBlockAuctionHook} from "src/hooks/TopOfBlockAuctionHook.sol";
@@ -31,12 +32,12 @@ contract TopOfBlockAuctionHookTest is ForgeTest {
             deployHookTo("src/hooks/TopOfBlockAuctionHook.sol:TopOfBlockAuctionHook", FLAGS, abi.encode(address(manager)))
         );
 
-        poolKey = PoolKey(currency0, currency1, 3000, 60, IHooks(address(hook)));
+        poolKey = PoolKey(Currency.wrap(address(0)), currency1, 3000, 60, IHooks(address(hook)));
         poolId = poolKey.toId();
 
         hook.configure(poolKey, TopOfBlockAuctionHook.Config({leadBlocks: LEAD, minBid: MIN_BID}));
         manager.initialize(poolKey, SQRT_PRICE_1_1);
-        modifyLiquidityRouter.modifyLiquidity(
+        modifyLiquidityRouter.modifyLiquidity{value: 50 ether}(
             poolKey, ModifyLiquidityParams(-12000, 12000, 1e19, bytes32(0)), ZERO_BYTES
         );
 
@@ -147,7 +148,7 @@ contract TopOfBlockAuctionHookTest is ForgeTest {
         assertEq(hook.proceeds(poolId), 0, "nothing was sold, so nothing accrued");
     }
 
-    function test_proceedsCanBeDistributed() public {
+    function test_proceedsAreDonatedToTheProviders() public {
         uint256 target = block.number + LEAD;
         vm.deal(address(swapRouter), 5 ether);
         vm.prank(address(swapRouter));
@@ -156,13 +157,13 @@ contract TopOfBlockAuctionHookTest is ForgeTest {
         vm.roll(target);
         swap(poolKey, true, -1e15, ZERO_BYTES);
 
-        uint256 before = alice.balance;
-        hook.distribute(poolKey, alice);
-        assertEq(alice.balance - before, 2 ether, "the proceeds went where they were sent");
+        uint256 hookBefore = address(hook).balance;
+        hook.distribute(poolKey);
+        assertEq(hookBefore - address(hook).balance, 2 ether, "the proceeds left the hook");
         assertEq(hook.proceeds(poolId), 0);
 
         vm.expectRevert(TopOfBlockAuctionHook.NothingToWithdraw.selector);
-        hook.distribute(poolKey, alice);
+        hook.distribute(poolKey);
     }
 
     function testFuzz_theStandingWinnerIsAlwaysTheHighestBidder(uint96 a, uint96 b) public {

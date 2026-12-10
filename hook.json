@@ -6,9 +6,9 @@
   "version": "1.0.0",
   "family": "Order flow and MEV",
   "summary": "Sells the right to trade first in a block, and gives the proceeds to the liquidity providers who are being traded against.",
-  "description": "The first swap in a block against a pool whose price has moved overnight is worth money, and today that money goes to whoever wins the gas auction or pays the builder. The liquidity providers, whose stale quote is the entire source of the value, receive the ordinary swap fee and nothing else. This is the largest single transfer away from passive liquidity in the system, and it happens in a market the pool cannot see and does not participate in. The idea of auctioning that right and paying the pool instead is not new: it is the am-AMM proposal, and MEV-Share and MEV-Boost redistribute adjacent value off-chain. What has been missing is a version the pool runs itself, per block, with no auctioneer, no off-chain infrastructure and nobody to trust with the proceeds. This is that. A searcher bids native currency for a named future block. The highest bid at the time the block arrives wins the exclusive right to the first swap in it, and the bid is paid to the pool's liquidity providers. Everybody else can still trade in that block, just not first. Once the winner has taken their slot, or if nobody bid, the pool is ordinary. Bidding on a future block rather than the current one is what makes this work without an auctioneer. A bid for the block being built cannot be evaluated inside that block without knowing bids that have not arrived, so the auction would have to be settled by somebody. Bidding one block ahead means the winner is already known when the block opens, and the contract simply checks who it is. A losing bid is never taken. Bids are held and the loser withdraws in full, so bidding costs nothing but gas, and a searcher who is outbid is not out of pocket.",
+  "description": "The first swap in a block against a pool whose price has moved overnight is worth money, and today that money goes to whoever wins the gas auction or pays the builder. The liquidity providers, whose stale quote is the entire source of the value, receive the ordinary swap fee and nothing else. This is the largest single transfer away from passive liquidity in the system, and it happens in a market the pool cannot see and does not participate in. The idea of auctioning that right and paying the pool instead is not new: it is the am-AMM proposal, and MEV-Share and MEV-Boost redistribute adjacent value off-chain. What has been missing is a version the pool runs itself, per block, with no auctioneer, no off-chain infrastructure and nobody to trust with the proceeds. This is that. A searcher bids native currency for a named future block. The highest bid at the time the block arrives wins the exclusive right to the first swap in it, and the bid is paid to the pool's liquidity providers. Everybody else can still trade in that block, just not first. Once the winner has taken their slot, or if nobody bid, the pool is ordinary. Bidding on a future block rather than the current one is what makes this work without an auctioneer. A bid for the block being built cannot be evaluated inside that block without knowing bids that have not arrived, so the auction would have to be settled by somebody. Bidding one block ahead means the winner is already known when the block opens, and the contract simply checks who it is. A losing bid is never taken. Bids are held and the loser withdraws in full, so bidding costs nothing but gas, and a searcher who is outbid is not out of pocket. A winning bid is always paid to the providers: when the winner takes the slot it accrues in that swap, and when the block passes without them, anyone can forfeit it to the providers with settleUnused. The proceeds are native currency and they are paid to the providers by donating them to the pool, so the hook only serves pools whose currency0 is the native currency. A pool of two ERC-20s is rejected when it is initialized.",
   "priorArt": "The mechanism is the am-AMM auction (Adams, Moallemi, Reynolds, Robinson), which auctions pool management rights over a longer horizon, and the broader family of order-flow auctions run off-chain by builders and relays. Running the auction per block, inside the pool, with the winner known before the block opens so no auctioneer is needed, is the contribution here.",
-  "limitation": "The pool cannot see whether the winner actually used their slot well, only that they took it, so a searcher who wins and does nothing simply wastes their bid and blocks nobody. More importantly, a builder can still reorder the block: this sells the first slot in the pool's own accounting, not the first position in the block, so a searcher who controls ordering can place their own transaction before the winner's and the winner gets a slot that is no longer first. It raises the cost of that rather than preventing it.",
+  "limitation": "The pool cannot see whether the winner actually used their slot well, only that they took it. A winner who never swaps in their block blocks every other swap against the pool in that block, and forfeits their bid to the providers afterwards, so stalling a pool for a block costs the stalling party at least the minimum bid. The sender the hook checks is the contract that calls the PoolManager (usually a router), so the winning bid has to be placed by that contract. A builder can still reorder the block: this sells the first slot in the pool's own accounting, not the first position in the block, so a searcher who controls ordering can place their own transaction before the winner's and the winner gets a slot that is no longer first. It raises the cost of that rather than preventing it.",
   "tags": [
     "mev",
     "auction",
@@ -73,6 +73,10 @@
       "notice": "The bid does not beat the standing one."
     },
     {
+      "signature": "BlockNotOver()",
+      "notice": "The block has not passed yet, so its winner may still take the slot."
+    },
+    {
       "signature": "BlockTooSoon(uint256)",
       "notice": "The bid targets a block that is not far enough ahead, or has already passed."
     },
@@ -87,6 +91,14 @@
     {
       "signature": "InvalidPool()",
       "notice": "The pool is not configured to use this hook."
+    },
+    {
+      "signature": "NativeCurrencyRequired()",
+      "notice": "Proceeds are native currency and are donated to the pool, so currency0 must be the native currency."
+    },
+    {
+      "signature": "NoUnusedBid()",
+      "notice": "Nobody holds an unused winning bid for that block."
     },
     {
       "signature": "NothingToWithdraw()",
@@ -1066,11 +1078,6 @@
               "internalType": "contract IHooks"
             }
           ]
-        },
-        {
-          "name": "to",
-          "type": "address",
-          "internalType": "address"
         }
       ],
       "outputs": [],
@@ -1291,6 +1298,51 @@
     },
     {
       "type": "function",
+      "name": "settleUnused",
+      "inputs": [
+        {
+          "name": "key",
+          "type": "tuple",
+          "internalType": "struct PoolKey",
+          "components": [
+            {
+              "name": "currency0",
+              "type": "address",
+              "internalType": "Currency"
+            },
+            {
+              "name": "currency1",
+              "type": "address",
+              "internalType": "Currency"
+            },
+            {
+              "name": "fee",
+              "type": "uint24",
+              "internalType": "uint24"
+            },
+            {
+              "name": "tickSpacing",
+              "type": "int24",
+              "internalType": "int24"
+            },
+            {
+              "name": "hooks",
+              "type": "address",
+              "internalType": "contract IHooks"
+            }
+          ]
+        },
+        {
+          "name": "blockNumber",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
       "name": "slotTaken",
       "inputs": [
         {
@@ -1344,6 +1396,25 @@
         }
       ],
       "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "unlockCallback",
+      "inputs": [
+        {
+          "name": "data",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "stateMutability": "nonpayable"
     },
     {
       "type": "function",
@@ -1463,6 +1534,37 @@
       "anonymous": false
     },
     {
+      "type": "event",
+      "name": "UnusedBidForfeited",
+      "inputs": [
+        {
+          "name": "id",
+          "type": "bytes32",
+          "indexed": true,
+          "internalType": "PoolId"
+        },
+        {
+          "name": "blockNumber",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "bidder",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
       "type": "error",
       "name": "BidTooLow",
       "inputs": [
@@ -1472,6 +1574,11 @@
           "internalType": "uint256"
         }
       ]
+    },
+    {
+      "type": "error",
+      "name": "BlockNotOver",
+      "inputs": []
     },
     {
       "type": "error",
@@ -1497,6 +1604,16 @@
     {
       "type": "error",
       "name": "InvalidPool",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NativeCurrencyRequired",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NoUnusedBid",
       "inputs": []
     },
     {
